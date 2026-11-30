@@ -496,7 +496,27 @@ async function copyText(text) {
 const Voice = {
   voices: [], rate: 0.9, voice: '',
   load() { try { this.voices = speechSynthesis.getVoices().filter(v => /^ru/i.test(v.lang)); } catch (e) { this.voices = []; } },
+  last: 0, ctx: null,
+  // Bluetooth headphones put the audio link to sleep after a few seconds of silence and cut the start
+  // of the next sound while it wakes up: play a short near-silent tone first, then the word.
+  wake() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return 0;
+      this.ctx = this.ctx || new AC(); this.ctx.resume && this.ctx.resume();
+      const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+      g.gain.value = 0.0008; o.frequency.value = 220; o.connect(g); g.connect(this.ctx.destination);
+      const t = this.ctx.currentTime; o.start(t); o.stop(t + 0.45);
+      return 400;
+    } catch (e) { return 0; }
+  },
   speak(text) {
+    const idle = now() - this.last > 4000;
+    const wait = idle ? this.wake() : 0;
+    this.last = now();
+    if (wait) return setTimeout(() => this.say(text), wait);
+    this.say(text);
+  },
+  say(text) {
     try {
       if (!('speechSynthesis' in window)) return toast('La lecture audio n’est pas disponible ici.');
       speechSynthesis.cancel();
@@ -505,6 +525,7 @@ const Voice = {
       if (!this.voices.length) this.load();
       const v = this.voices.find(v => v.name === this.voice) || this.voices[0];
       if (v) u.voice = v; else if (!this.warned) { this.warned = true; toast('Pas de voix russe sur ce téléphone : Réglages Android › Synthèse vocale › ajoute le russe.', 5000); }
+      u.onend = () => { this.last = now(); };
       speechSynthesis.speak(u);
     } catch (e) {}
   },
